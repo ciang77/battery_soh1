@@ -1,0 +1,249 @@
+import pandas as pd
+import numpy as np
+import seaborn as sns
+import os
+
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+
+plt.rcParams['font.family'] = 'Times New Roman'
+
+
+from PyEMD import EMD ,Visualisation
+
+from statsmodels.tsa.arima.model import ARIMA
+from numpy.linalg import LinAlgError
+from pandas import Series
+
+import warnings
+warnings.filterwarnings(action = 'ignore')
+
+import statsmodels.api as sm
+
+
+
+import numpy as np
+import matplotlib.pyplot as plt
+import pandas as pd
+import statsmodels.api as sm
+from keras.layers import Dense, Flatten, Conv1D, LeakyReLU, Input
+from scipy.io import loadmat
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import MinMaxScaler
+from keras.callbacks import EarlyStopping
+import keras.backend as K
+import os
+import pandas as pd
+from sklearn.preprocessing import MinMaxScaler
+from keras.layers import Input, Dense, LSTM, Dropout, Bidirectional, Multiply
+from keras.models import Model
+from keras.layers import Multiply
+from keras.layers.core import *
+from keras.models import *
+
+SINGLE_ATTENTION_VECTOR = False
+def create_dataset(dataset, look_back):
+    '''
+    Processing the data
+    '''
+    dataX, dataY = [], []
+    for i in range(len(dataset) - look_back - 1):
+        a = dataset[i:(i + look_back), :]
+
+        dataX.append(a)
+        dataY.append(dataset[i + look_back, :])
+    TrainX = np.array(dataX)
+    Train_Y = np.array(dataY)
+
+    return TrainX, Train_Y
+
+def NormalizeMult(data):
+    # normalize used for denormalization
+    data = np.array(data)
+    normalize = np.arange(2 * data.shape[1], dtype='float64')
+
+    normalize = normalize.reshape(data.shape[1], 2)
+    print(normalize.shape)
+    for i in range(0, data.shape[1]):
+        # Column i
+        list = data[:, i]
+        listlow, listhigh = np.percentile(list, [0, 100])
+        # print(i)
+        normalize[i, 0] = listlow
+        normalize[i, 1] = listhigh
+        delta = listhigh - listlow
+        if delta != 0:
+            # Row j
+            for j in range(0, data.shape[0]):
+                data[j, i] = (data[j, i] - listlow) / delta
+    return data, normalize
+
+def load_data(battery):
+    mat = loadmat('D:/pycharm/1DCNN-LSTM/' + battery + '.mat')
+    counter = 0
+    dataset = []
+    capacity_data = []
+
+    for i in range(len(mat[battery][0, 0]['cycle'][0])):
+        row = mat[battery][0, 0]['cycle'][0, i]
+        if row['type'][0] == 'discharge':
+            ambient_temperature = row['ambient_temperature'][0][0]
+
+            data = row['data']
+            capacity = data[0][0]['Capacity'][0][0]
+
+            for j in range(len(data[0][0]['Voltage_measured'][0])):
+                voltage_measured = data[0][0]['Voltage_measured'][0][j]
+                current_measured = data[0][0]['Current_measured'][0][j]
+                temperature_measured = data[0][0]['Temperature_measured'][0][j]
+                current_load = data[0][0]['Current_load'][0][j]
+                voltage_load = data[0][0]['Voltage_load'][0][j]
+                Time = data[0][0]['Time'][0][j]
+                dataset.append([counter + 1, ambient_temperature, capacity,
+                                voltage_measured, current_measured,
+                                temperature_measured, current_load,
+                                voltage_load, Time])
+
+            capacity_data.append([counter + 1, ambient_temperature, capacity])
+            counter = counter + 1
+
+    # 创建数据框
+    dataset_df = pd.DataFrame(data=dataset,
+                              columns=['cycle', 'ambient_temperature',
+                                       'capacity', 'voltage_measured',
+                                       'current_measured', 'temperature_measured',
+                                       'current_load', 'voltage_load', 'Time'])
+
+    capacity_data_df = pd.DataFrame(data=capacity_data,
+                                    columns=['cycle', 'ambient_temperature',
+                                             'capacity'])
+    grouped_data = dataset_df.groupby(['cycle'])
+    average_data = grouped_data[['voltage_measured', 'capacity', 'current_measured', 'temperature_measured',
+                                 'current_load', 'voltage_load', 'Time']].mean().reset_index()
+
+    # 随机保留一行并删除其余重复行
+    # dataset_df = dataset_df.sample(frac=1)  # Shuffle the rows
+    # dataset_df = dataset_df.drop_duplicates(subset=['cycle', 'capacity'])
+    # dataset_df = dataset_df.drop_duplicates(subset=['cycle', 'capacity'], keep='first')
+    # dataset_df = dataset_df.drop_duplicates(subset=['cycle', 'capacity'], keep='first')
+    return [dataset_df, capacity_data_df]
+from sklearn.preprocessing import MinMaxScaler
+def normalize_min_max(array):
+    scaler = MinMaxScaler()
+    normalized_array = scaler.fit_transform(array.reshape(-1, 1))
+    return normalized_array.flatten()
+B0005, cap5 = load_data('B0005')
+B0006, cap6 = load_data('B0006')
+B0007, cap7 = load_data('B0007')
+selected_columns = [0, 2, 3, 5,8]
+cvt7 = B0007.iloc[:, selected_columns]
+cvt5 = B0005.iloc[:, selected_columns]
+cvt6 = B0006.iloc[:, selected_columns]
+
+v7= cvt7[(cvt7['voltage_measured'] > 3.6999) & (cvt7['voltage_measured'] <3.9)]
+v5= cvt5[(cvt5['voltage_measured'] >  3.6999) & (cvt5['voltage_measured'] <3.9)]
+v6= cvt6[(cvt6['voltage_measured'] >  3.6999) & (cvt6['voltage_measured'] <3.9)]
+
+
+last_v7 = v7.groupby('cycle').last().reset_index()
+last_vt7 = last_v7.iloc[:, 4]
+last_v5 = v5.groupby('cycle').last().reset_index()
+last_vt5 = last_v5.iloc[:, 4]
+last_v6 = v6.groupby('cycle').last().reset_index()
+last_vt6 = last_v6.iloc[:, 4]
+
+dyj7 = last_vt7
+dyj5 = last_vt5
+dyj6 = last_vt6
+
+capacity7=last_v7.iloc[:, 1]
+capacity5=last_v5.iloc[:, 1]
+capacity6=last_v6.iloc[:, 1]
+
+first_element7 = capacity7.iloc[0]
+soh7 = (capacity7 / first_element7)
+
+first_element5 = capacity5.iloc[0]
+soh5 = (capacity5 / first_element5)
+
+first_element6 = capacity6.iloc[0]
+soh6 = (capacity6 / first_element6)
+
+starting_point = 80
+
+
+train =dyj6.values[:starting_point]
+train_label=soh6.values[:starting_point]
+
+test = dyj6.values[starting_point:]
+test_label=soh6.values[starting_point:]
+
+from PyEMD import CEEMDAN
+
+# 初始化 CEEMDAN
+ceemdan = CEEMDAN()
+
+# 对测试数据进行 CEEMDAN 分解
+imf_test = ceemdan(test, max_imf=3)  # 分解为最多 3 个 IMF
+trend_test = imf_test[-1]  # 趋势项是最后一个分量
+Imfs_test = imf_test[:-1].T  # 其他分量是 IMFs
+
+# 对测试标签进行 CEEMDAN 分解
+imf_test_label = ceemdan(test_label, max_imf=3)
+trend_test_label = imf_test_label[-1]
+Imfs_test_label = imf_test_label[:-1].T
+
+# 对训练数据进行 CEEMDAN 分解
+imf_train = ceemdan(train, max_imf=3)
+trend_train = imf_train[-1]
+Imfs_train = imf_train[:-1].T
+
+# 对训练标签进行 CEEMDAN 分解
+imf_train_label = ceemdan(train_label, max_imf=3)
+trend_train_label = imf_train_label[-1]
+Imfs_train_label = imf_train_label[:-1].T
+
+
+from sklearn.preprocessing import MinMaxScaler
+def min_max_normalize(arr):
+    min_val = np.min(arr)
+    max_val = np.max(arr)
+    normalized_arr = (arr - min_val) / (max_val - min_val)
+    return normalized_arr
+
+trend_train = min_max_normalize(trend_train)
+trend_test = min_max_normalize(trend_test)
+
+from sklearn.linear_model import LinearRegression
+
+trend_model = ARIMA(trend_train_label, order=(2, 1, 0))  # 参数 (p, d, q) 需要根据数据调整
+trend_model_fit = trend_model.fit()
+trend_pred = trend_model_fit.forecast(steps=len(trend_test))
+
+trend_pred=np.expand_dims(trend_pred, axis=-1)
+
+
+from sklearn.metrics import r2_score, mean_absolute_error, mean_squared_error
+
+rmse = np.sqrt(mean_squared_error(trend_test_label, trend_pred))
+print('Test RMSE: %.5f' % rmse)
+mae = mean_absolute_error(trend_test_label, trend_pred)
+print('Test MAE: %.5f' % mae)
+
+
+from sklearn.metrics import mean_squared_error, mean_absolute_error
+
+
+plt.figure(figsize=(8, 6))
+plt.plot(trend_test_label, '#64C9D4', label='Actual')
+plt.plot( trend_pred, '#EE2928', label='Prediction')
+plt.ylabel('SOH', fontsize=20)
+plt.xlabel('Cycle ', fontsize=20)
+plt.xticks(fontsize=20)
+plt.yticks(fontsize=20)
+plt.legend(loc='lower left', fontsize=20, framealpha=0, handlelength=1, handleheight=1)
+plt.tick_params(axis='both', which='major', labelsize=20)
+plt.tight_layout()
+# plt.savefig('D:/desktop/result.svg', dpi=300, bbox_inches='tight')
+plt.show()
+
